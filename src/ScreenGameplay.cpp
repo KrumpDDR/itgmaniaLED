@@ -95,6 +95,8 @@
 #include "XmlFileUtil.h"
 #include "global.h"
 
+#include "JudgmentOutput.h"
+
 // Defines
 #define SHOW_LIFE_METER_FOR_DISABLED_PLAYERS \
   THEME->GetMetricB(m_sName, "ShowLifeMeterForDisabledPlayers")
@@ -963,6 +965,11 @@ void ScreenGameplay::Init() {
   m_SkipSongTimer.SetZero();
   m_gave_up = false;
   m_skipped_song = false;
+
+
+  //Judgment LED init state on whether failure has been sent
+  p1FailShown = 0;
+  p1FailShown = 0;
 }
 
 bool ScreenGameplay::Center1Player() const {
@@ -1819,6 +1826,7 @@ void ScreenGameplay::GetMusicEndTiming(
                                            fTransitionLength);
 }
 
+
 void ScreenGameplay::Update(float fDeltaTime) {
   if (GAMESTATE->m_pCurSong == nullptr) {
     /* ScreenDemonstration will move us to the next screen.  We just need to
@@ -2211,6 +2219,22 @@ void ScreenGameplay::Update(float fDeltaTime) {
         default:
           FAIL_M(ssprintf("Invalid PlayMode: %i", mode));
       }
+
+      //Hijack this for fail LED output during play (for if there are two players and only one fails)
+      FOREACH_EnabledPlayerInfo(m_vPlayerInfo, pi) {
+        if((pi->m_pn == PLAYER_1 && p1FailShown == 0) || (pi->m_pn == PLAYER_2 && p2FailShown == 0)) {
+          HealthState& hs = pi->GetPlayerState()->m_HealthState;
+          if(hs == HealthState_Dead) {
+            LuaHelpers::ReportScriptErrorFmt("Sending fail message from location 1! PN: %d, Style: %d", 
+                pi->m_pn, pi->GetPlayerStageStats()->m_pStyle->m_StyleType);
+            JudgmentOutputSend(pi->m_pn, JudgmentMsgTypeSongFailed, pi->GetPlayerStageStats()->m_pStyle->m_StyleType);
+          }
+          if(pi->m_pn == PLAYER_1)
+            p1FailShown = 1;
+          else if(pi->m_pn == PLAYER_2)
+            p2FailShown = 1;
+        }
+      }
     }
     default:
       break;
@@ -2477,6 +2501,8 @@ void ScreenGameplay::SendCrossedMessages() {
     for (int r = iRowLastCrossed + 1; r <= iRowNow; r++) {
       if (GetNoteType(r) == NOTE_TYPE_4TH) {
         MESSAGEMAN->Broadcast(Message_BeatCrossed);
+        //send downbeat led info
+        JudgmentOutputSend(PLAYER_1, JudgmentMsgTypeDownbeat, StyleType_Invalid);
       }
     }
 
@@ -3000,9 +3026,23 @@ void ScreenGameplay::HandleScreenMessage(const ScreenMessage SM) {
               pi->m_pn, AS2D_WINFEVER);  // full life pass anim
         } else {
           pDancers->Change2DAnimState(pi->m_pn, AS2D_WIN);  // pass anim
-        }
+        }   
       }
     }
+
+    //send fail/pass led info
+    LuaHelpers::ReportScriptError("Crashing here? 1");
+    FOREACH_EnabledPlayerNumberInfo(m_vPlayerInfo, pi) {
+      if(pi->GetPlayerStageStats()->m_bFailed) {
+        LuaHelpers::ReportScriptError("Sending fail message from location 2!");
+        JudgmentOutputSend(pi->m_pn, JudgmentMsgTypeSongFailed, pi->GetPlayerStageStats()->m_pStyle->m_StyleType);
+      }
+      else { //song cleared
+        LuaHelpers::ReportScriptError("Sending clear message!");
+        JudgmentOutputSend(pi->m_pn, JudgmentMsgTypeSongCleared, pi->GetPlayerStageStats()->m_pStyle->m_StyleType);
+      }
+    }
+
 
     // End round.
     if (m_DancingState == STATE_OUTRO) {  // ScreenGameplay already ended

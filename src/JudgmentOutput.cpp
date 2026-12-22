@@ -21,6 +21,9 @@ static int JudgmentOutputThread_Main(void* p);
 serialib p1Serial;
 serialib p2Serial;
 
+uint8_t p1FailShown = 0;
+uint8_t p2FailShown = 0;
+
 
 
 //Start the thread for doing the serial mumbo jumbo.
@@ -81,6 +84,23 @@ void JudgmentOutputSend(TapNote tn, int iRow, int iTrack, TapNoteScore tns, floa
     m_JudgmentOutputMutex->Unlock();
 }
 
+//abbreviated output for non-note judgment led outputs (song pass/faled, downbeat)
+void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType) {
+    struct JudgmentOutputFrame frame;
+    frame.playerNum = playerNum;
+    frame.msgType = msgType;
+    frame.styleType = styleType;
+
+    //Put the frame on the queue for the thread to read
+        //I don't actually know anything about the C++ std queue, so I'm
+            //really hoping here that it will copy the struct and not make a reference.
+            //Because this stack is about to get nuked.
+    m_JudgmentOutputMutex->Lock();
+    m_JudgmentOutputQueue.push(frame);
+    m_JudgmentOutputMutex->Signal();
+    m_JudgmentOutputMutex->Unlock();
+}
+
 
 //judgment output function main thread
 static int JudgmentOutputThread_Main(void* p) {
@@ -107,7 +127,7 @@ static int JudgmentOutputThread_Main(void* p) {
             for(uint8_t i = 0; i < 5; i++) {
                 uint8_t serialMessage[8];
                 serialMessage[0] = 'S';
-                serialMessage[1] = 2; //request player number
+                serialMessage[1] = JudgmentMsgReqPlayerNum; //request player number
                 serialMessage[7] = 'E';
                 tempSerial.writeBytes(serialMessage, 8);
                 //Response format will is 2 byes. 'G' and player number
@@ -144,6 +164,7 @@ static int JudgmentOutputThread_Main(void* p) {
     //LuaHelpers::ReportScriptError("Initializing serial ports");
     uint8_t p1Connected = 0;
     if(p1Discovered) {
+        //LuaHelpers::ReportScriptErrorFmt("Found P1 at %s", p1Port);
         p1Connected = p1Serial.openDevice(p1Port, 115200);
         if(p1Connected != 1)
             LuaHelpers::ReportScriptErrorFmt("FAILED TO OPEN SERIAL PORT FOR P1: %d", p1Connected);
@@ -151,11 +172,11 @@ static int JudgmentOutputThread_Main(void* p) {
 
     uint8_t p2Connected = 0;
     if(p2Discovered) {
+        //LuaHelpers::ReportScriptErrorFmt("Found P2 at %s", p2Port);
         p2Connected = p2Serial.openDevice(p2Port, 115200);
         if(p2Connected != 1)
             LuaHelpers::ReportScriptErrorFmt("FAILED TO OPEN SERIAL PORT FOR P2: %d", p2Connected);
     }
-
 
 
     while (!m_JudgmentOutputShutdown) {
@@ -196,6 +217,8 @@ static int JudgmentOutputThread_Main(void* p) {
                 //0 - Judgment (gives info on a judgment, to be used for lighting the associated panel)
                 //1 - Downbeat (Signifies that a downbeat just happened. I'm not sure I will actually use this.)
                 //2 - Request player number. Used to discover devices so I don't need to hardcode COM port numbers
+                //3 - Song cleared
+                //4 - Song failed
             //Remaining bytes are only currently used for Judgments (stuff bytes (reserved) still for other messages)
             //Byte 2 - Tap note type
             //Byte 3 - Tab note subtype
@@ -203,13 +226,14 @@ static int JudgmentOutputThread_Main(void* p) {
             //Byte 5 - Player number (but the real one)
             //Byte 6 - Arrow/column (iTrack)
             //Byte 7 - End Byte ('E')
+
         
         uint8_t serialMessage[8];
         serialMessage[0] = 'S';
         serialMessage[1] = out.msgType;
         serialMessage[7] = 'E';
 
-        if(out.msgType == 0) { //if judgment message
+        if(out.msgType == JudgmentMsgTypeNoteScore) { //if judgment message
             serialMessage[2] = out.tn.type;
             serialMessage[3] = out.tn.subType;
             serialMessage[4] = out.tns;
@@ -224,18 +248,33 @@ static int JudgmentOutputThread_Main(void* p) {
             //Assume left pad is always player 1, as long as it's not doubles
         uint8_t sendLeft = 0, sendRight = 0;
         //send to both pads if it's a downbeat
-        if(out.msgType == 1) {
+        if(out.msgType == JudgmentMsgTypeDownbeat) {
+            //LuaHelpers::ReportScriptError("TEMP DEBUG Sending downbeat message!");
             sendLeft = 1;
             sendRight = 1;
         }
+        //handle song failed/clear port logic
+        else if (out.msgType == JudgmentMsgTypeSongCleared || out.msgType == JudgmentMsgTypeSongFailed) {
+            //LuaHelpers::ReportScriptError("TEMP DEBUG Sending song fail/clear message!");
+            if(out.playerNum == PLAYER_1)
+                sendLeft = 1;
+            else if (out.playerNum == PLAYER_2)
+                sendRight = 1;
+            
+            if (out.styleType == StyleType_TwoPlayersSharedSides || out.styleType == StyleType_TwoPlayersTwoSides || out.styleType == StyleType_OnePlayerTwoSides) {
+                sendLeft = 1;
+                sendRight = 1;
+            }
+        }
+
         //send to left pad if it is player 1 and styles are seperate or if iTrack<4 in double
         else if ((out.playerNum == PLAYER_1 && (out.styleType == StyleType_OnePlayerOneSide || out.styleType == StyleType_TwoPlayersTwoSides))
-                    || ((out.styleType == StyleType_TwoPlayersSharedSides || out.styleType == StyleType_TwoPlayersTwoSides || out.styleType == StyleType_OnePlayerTwoSides) && out.iTrack < 4)) {
+                    || ((out.styleType == StyleType_TwoPlayersSharedSides /*|| out.styleType == StyleType_TwoPlayersTwoSides*/ || out.styleType == StyleType_OnePlayerTwoSides) && out.iTrack < 4)) {
             sendLeft = 1;
         }
         //send to right pad if it is player 2 and styles are seperate or if iTrack >=4 in double
         else if ((out.playerNum == PLAYER_2 && (out.styleType == StyleType_OnePlayerOneSide || out.styleType == StyleType_TwoPlayersTwoSides))
-                    || ((out.styleType == StyleType_TwoPlayersSharedSides || out.styleType == StyleType_TwoPlayersTwoSides || out.styleType == StyleType_OnePlayerTwoSides) && out.iTrack >= 4)) {
+                    || ((out.styleType == StyleType_TwoPlayersSharedSides /*|| out.styleType == StyleType_TwoPlayersTwoSides*/ || out.styleType == StyleType_OnePlayerTwoSides) && out.iTrack >= 4)) {
             sendRight = 1;
         }
         else { //we should not get here...
