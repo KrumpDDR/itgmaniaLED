@@ -1959,7 +1959,8 @@ FailType GameState::GetPlayerFailType(const PlayerState* pPlayerState) const {
     }
 
     // Easy and beginner are never harder than FAIL_IMMEDIATE_CONTINUE.
-    if (dc <= Difficulty_Easy) {
+    //Nah, I'm changing this to only be beginner
+    if (dc <= Difficulty_Beginner) {
       setmax(ft, FailType_ImmediateContinue);
     }
 
@@ -1970,9 +1971,10 @@ FailType GameState::GetPlayerFailType(const PlayerState* pPlayerState) const {
 
     /* If beginner's steps were chosen, and this is the first stage,
      * turn off failure completely. */
-    if (dc == Difficulty_Beginner && bFirstStage) {
+    /*Nah, I'm disabling that too.*/
+    /*if (dc == Difficulty_Beginner && bFirstStage) {
       setmax(ft, FailType_Off);
-    }
+    }*/
 
     if (dc == Difficulty_Beginner && PREFSMAN->m_bFailOffInBeginner) {
       setmax(ft, FailType_Off);
