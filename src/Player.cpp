@@ -350,6 +350,7 @@ Player::Player(NoteData& nd, bool bVisibleParts) : m_NoteData(nd) {
 Player::~Player() {
 
   //stop the Judgment output thread
+  //LuaHelpers::ReportScriptError("Shutting down the led output thread");
   JudgmentOutputShutdown();
   
 
@@ -3517,6 +3518,10 @@ void Player::SetMineJudgment(TapNoteScore tns, int iTrack) {
           m_pPlayerStageStats->m_iCurMissCombo);
     }
   }
+  
+
+  if(tns < TapNoteScore_Invalid) //don't bother sending taps that aren't judged
+    JudgmentOutputSend(this->m_pPlayerState->m_PlayerNumber, JudgmentMsgTypeMineInfo, this->m_pPlayerStageStats->m_pStyle->m_StyleType, iTrack, tns);
 }
 
 void Player::SetJudgment(
@@ -3549,6 +3554,7 @@ void Player::SetJudgment(
       if (tnTmp != m_NoteData.end(iTrackTmp)) {
         tnTmp->second.PushSelf(L);
         lua_rawseti(L, -3, iTrackTmp + 1);
+
       } else {
         int iHeadRow;
         if (m_NoteData.IsHoldNoteAtRow(iTrackTmp, iRow, &iHeadRow)) {
@@ -3564,8 +3570,16 @@ void Player::SetJudgment(
     LUA->Release(L);
     MESSAGEMAN->Broadcast(msg);
 
-    //Send the judgment information to the JudgmentSend thread
-    JudgmentOutputSend(tn, iRow, iTrack, tns, fTapNoteOffset, this->m_pPlayerState->m_PlayerNumber, this->m_pPlayerStageStats->m_pStyle->m_StyleType, 0);
+  }
+
+  for (int iTrackTmp = 0; iTrackTmp < m_NoteData.GetNumTracks();
+         ++iTrackTmp) {
+    NoteData::iterator tnTmp = m_NoteData.FindTapNote(iTrackTmp, iRow);
+    if (tnTmp != m_NoteData.end(iTrackTmp)) {
+      //Send the judgment information to the JudgmentSend thread
+      if(tns < TapNoteScore_Invalid) //don't bother sending taps that aren't judged
+        JudgmentOutputSend(tn, iRow, iTrackTmp, tns, fTapNoteOffset, this->m_pPlayerState->m_PlayerNumber, this->m_pPlayerStageStats->m_pStyle->m_StyleType);
+    }
   }
 }
 
@@ -3592,6 +3606,11 @@ void Player::SetHoldJudgment(TapNote& tn, int iTrack) {
 
     MESSAGEMAN->Broadcast(msg);
   }
+
+  
+  //LuaHelpers::ReportScriptErrorFmt("Hold Score %d on track %d", tn.HoldResult.hns, iTrack);
+  JudgmentOutputSend(this->m_pPlayerState->m_PlayerNumber, JudgmentMsgTypeHoldInfo, this->m_pPlayerStageStats->m_pStyle->m_StyleType, iTrack, tn.HoldResult.hns);
+  
 }
 
 void Player::SetCombo(unsigned int iCombo, unsigned int iMisses) {

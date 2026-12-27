@@ -21,6 +21,7 @@ struct JudgmentOutputFrame {
     uint8_t playerNum; //player number from Player class directly. Value in tn seems wrong.
     uint8_t msgType; //JudgmentMsgType
     uint8_t styleType;
+    HoldNoteScore hns;
 };
 
 
@@ -29,7 +30,9 @@ enum JudgmentMsgType : uint8_t {
     JudgmentMsgTypeDownbeat = 1,
     JudgmentMsgReqPlayerNum = 2,
     JudgmentMsgTypeSongCleared = 3,
-    JudgmentMsgTypeSongFailed = 4
+    JudgmentMsgTypeSongFailed = 4,
+    JudgmentMsgTypeHoldInfo = 5,
+    JudgmentMsgTypeMineInfo = 6
 };
 
 
@@ -49,5 +52,7 @@ extern void JudgmentOutputShutdown(void); //executed in Player deconstructor
 //signal the thread with a new judgment event
 extern void JudgmentOutputSend(TapNote tn, int iRow, int iTrack, TapNoteScore tns, float fTapNoteOffset, uint8_t playerNum, uint8_t styleType, uint8_t JudgmentMsgType = JudgmentMsgTypeNoteScore); //executed in Player::SetJudgment
 extern void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType);
+extern void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType, int iTrack, HoldNoteScore hns);
+extern void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType, int iTrack, TapNoteScore tns);
 
 #endif //JudgmentOutput_H

@@ -62,6 +62,10 @@ void JudgmentOutputShutdown() {
 
 //form the structure and add to the queue, to be processed by the thread.
 void JudgmentOutputSend(TapNote tn, int iRow, int iTrack, TapNoteScore tns, float fTapNoteOffset, uint8_t playerNum, uint8_t styleType, uint8_t msgType) {
+    //don't bother sending if TapNoteType is 0
+    if(tn.type == TapNoteType_Empty)
+        return;
+
     //pack that data into a struct
         //The ANSI C struct equals operator shoooouulld do what I want here. I think.
     struct JudgmentOutputFrame frame;
@@ -100,6 +104,46 @@ void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType) {
     m_JudgmentOutputMutex->Signal();
     m_JudgmentOutputMutex->Unlock();
 }
+
+//another abbreviated output specifically for hold judgment led outputs (song pass/faled, downbeat)
+void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType, int iTrack, HoldNoteScore hns) {
+    struct JudgmentOutputFrame frame;
+    frame.playerNum = playerNum;
+    frame.msgType = msgType;
+    frame.styleType = styleType;
+    frame.hns = hns;
+    frame.iTrack = iTrack;
+
+    //Put the frame on the queue for the thread to read
+        //I don't actually know anything about the C++ std queue, so I'm
+            //really hoping here that it will copy the struct and not make a reference.
+            //Because this stack is about to get nuked.
+    m_JudgmentOutputMutex->Lock();
+    m_JudgmentOutputQueue.push(frame);
+    m_JudgmentOutputMutex->Signal();
+    m_JudgmentOutputMutex->Unlock();
+}
+
+//yet another abbreviated output specifically for mine led outputs
+void JudgmentOutputSend(uint8_t playerNum, uint8_t msgType, uint8_t styleType, int iTrack, TapNoteScore tns) {
+    struct JudgmentOutputFrame frame;
+    frame.playerNum = playerNum;
+    frame.msgType = msgType;
+    frame.styleType = styleType;
+    frame.tns = tns;
+    frame.iTrack = iTrack;
+
+    //Put the frame on the queue for the thread to read
+        //I don't actually know anything about the C++ std queue, so I'm
+            //really hoping here that it will copy the struct and not make a reference.
+            //Because this stack is about to get nuked.
+    m_JudgmentOutputMutex->Lock();
+    m_JudgmentOutputQueue.push(frame);
+    m_JudgmentOutputMutex->Signal();
+    m_JudgmentOutputMutex->Unlock();
+}
+
+
 
 
 //judgment output function main thread
@@ -165,7 +209,7 @@ static int JudgmentOutputThread_Main(void* p) {
     uint8_t p1Connected = 0;
     if(p1Discovered) {
         //LuaHelpers::ReportScriptErrorFmt("Found P1 at %s", p1Port);
-        p1Connected = p1Serial.openDevice(p1Port, 115200);
+        p1Connected = p1Serial.openDevice(p1Port, 460800);
         if(p1Connected != 1)
             LuaHelpers::ReportScriptErrorFmt("FAILED TO OPEN SERIAL PORT FOR P1: %d", p1Connected);
     }
@@ -173,7 +217,7 @@ static int JudgmentOutputThread_Main(void* p) {
     uint8_t p2Connected = 0;
     if(p2Discovered) {
         //LuaHelpers::ReportScriptErrorFmt("Found P2 at %s", p2Port);
-        p2Connected = p2Serial.openDevice(p2Port, 115200);
+        p2Connected = p2Serial.openDevice(p2Port, 460800);
         if(p2Connected != 1)
             LuaHelpers::ReportScriptErrorFmt("FAILED TO OPEN SERIAL PORT FOR P2: %d", p2Connected);
     }
@@ -204,8 +248,9 @@ static int JudgmentOutputThread_Main(void* p) {
         LuaHelpers::ReportScriptErrorFmt("Tap Note Type: %d", out.tn.type);
         LuaHelpers::ReportScriptErrorFmt("Tap Note Subtype: %d", out.tn.subType);
         LuaHelpers::ReportScriptErrorFmt("Tap Note Score(s): %d, %d", out.tn.result.tns, out.tns);//make sure these match. They do
-        LuaHelpers::ReportScriptErrorFmt("Player Number: %d", out.tn.pn); //Wrong. Always 3...
-        LuaHelpers::ReportScriptErrorFmt("Player Number but real: %d", out.playerNum);
+        //LuaHelpers::ReportScriptErrorFmt("Player Number: %d", out.tn.pn); //Wrong. Always 3...
+        //LuaHelpers::ReportScriptErrorFmt("Player Number but real: %d", out.playerNum);
+        LuaHelpers::ReportScriptErrorFmt("Hold Note Score: %d", out.hns);
         LuaHelpers::ReportScriptErrorFmt("iRow: %d", out.iRow); //To be frank, I do not know what this is
         LuaHelpers::ReportScriptErrorFmt("iTrack: %d", out.iTrack); //Arrow/column (left, down, up, right)
         LuaHelpers::ReportScriptErrorFmt("fTapNoteOffset: %f", out.fTapNoteOffset);*/
@@ -219,9 +264,10 @@ static int JudgmentOutputThread_Main(void* p) {
                 //2 - Request player number. Used to discover devices so I don't need to hardcode COM port numbers
                 //3 - Song cleared
                 //4 - Song failed
-            //Remaining bytes are only currently used for Judgments (stuff bytes (reserved) still for other messages)
+                //5 - Hold info. Contains information when a hold or roll ends.
+            //Remaining bytes are only currently used for Judgments and hold info (stuff bytes (reserved) still for other messages)
             //Byte 2 - Tap note type
-            //Byte 3 - Tab note subtype
+            //Byte 3 - Hold note score (was Tap note subtype)
             //Byte 4 - Tap note score
             //Byte 5 - Player number (but the real one)
             //Byte 6 - Arrow/column (iTrack)
@@ -233,9 +279,10 @@ static int JudgmentOutputThread_Main(void* p) {
         serialMessage[1] = out.msgType;
         serialMessage[7] = 'E';
 
-        if(out.msgType == JudgmentMsgTypeNoteScore) { //if judgment message
+        if(out.msgType == JudgmentMsgTypeNoteScore || out.msgType == JudgmentMsgTypeHoldInfo || out.msgType == JudgmentMsgTypeMineInfo) { //if judgment message
             serialMessage[2] = out.tn.type;
-            serialMessage[3] = out.tn.subType;
+            //serialMessage[3] = out.tn.subType;
+            serialMessage[3] = out.hns;
             serialMessage[4] = out.tns;
             serialMessage[5] = out.playerNum;
             serialMessage[6] = out.iTrack%4;
